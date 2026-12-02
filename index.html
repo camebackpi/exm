@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>Exambro Ujian - UPT SDN Kumpulrejo 3</title>
+<title>Exambro - UPT SDN Kumpulrejo 3</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
 *{box-sizing:border-box}
@@ -43,13 +43,13 @@ button:disabled{opacity:.6;cursor:not-allowed}
 
   <button id="startBtn">MULAI UJIAN</button>
   <div id="status"></div>
-  <div class="lock">*Privasi Dilindungi*</div>
+  <div class="lock">*Privasi Dilindungi*<div>
 </div>
 
 <iframe id="examFrame"
   title="Halaman Ujian"
   allow="fullscreen"
-  referrerpolicy="no-referrer" sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-modals allow-presentation"></iframe>
+  referrerpolicy="no-referrer"></iframe>
 
 <script>
 'use strict';
@@ -74,6 +74,7 @@ let sessionId = null;
 let studentName = "";
 let examStarted = false;
 let finished = false;
+let closeInProgress = false;
 
 const loginCard = document.getElementById("loginCard");
 const examFrame = document.getElementById("examFrame");
@@ -255,11 +256,11 @@ startBtn.addEventListener("click", async()=>{
     await requestFullscreen();
 
   }catch(error){
-    console.error("Gagal membuat sesi:", error);
+    console.error(error);
     examStarted=false;
     sessionId=null;
     startBtn.disabled=false;
-    setStatus("Gagal membuat sesi. Periksa Supabase atau jalankan SQL Exambro terlebih dahulu.");
+    setStatus("Gagal membuat sesi ujian. Periksa koneksi Supabase.");
   }
 });
 
