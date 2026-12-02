@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Exambro - UPT SDN Kumpulrejo 3</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial,sans-serif;background:linear-gradient(135deg,#0f172a,#1e3a8a);min-height:100vh;color:#0f172a}
+.card{width:min(440px,92%);margin:7vh auto;background:#fff;border-radius:20px;padding:30px;box-shadow:0 20px 60px #0005}
+.logo{width:70px;height:70px;margin:auto;border-radius:18px;background:#1d4ed8;color:white;display:grid;place-items:center;font-size:28px;font-weight:bold}
+h1{text-align:center;margin:18px 0 5px;font-size:24px}
+.sub{text-align:center;color:#64748b;margin-bottom:25px}
+label{display:block;font-weight:bold;margin:14px 0 7px}
+input{width:100%;padding:14px;border:1px solid #cbd5e1;border-radius:10px;font-size:16px;outline:none}
+input:focus{border-color:#2563eb}
+button{width:100%;border:0;border-radius:10px;padding:14px;background:#2563eb;color:#fff;font-size:16px;font-weight:bold;cursor:pointer;margin-top:18px}
+button:hover{background:#1d4ed8}
+button:disabled{opacity:.6;cursor:not-allowed}
+.notice{background:#eff6ff;border:1px solid #bfdbfe;padding:12px;border-radius:10px;font-size:13px;color:#1e40af;margin-top:16px}
+#examFrame{display:none;position:fixed;inset:0;width:100%;height:100%;border:0;background:white}
+#status{margin-top:12px;text-align:center;font-size:13px;color:#dc2626;min-height:18px}
+.lock{font-size:12px;text-align:center;color:#64748b;margin-top:14px}
+</style>
+</head>
+<body>
+
+<div class="card" id="loginCard">
+  <div class="logo"></div>
+  <h1>Ujian Berbasis Smartphone</h1>
+  <div class="sub">UPT SDN KUMPULREJO 3</div>
+
+  <label for="studentName">Nama Peserta</label>
+  <input id="studentName" type="text" maxlength="100" autocomplete="off"
+         placeholder="Masukkan nama lengkap">
+
+  <div class="notice">
+    <b>Ujian Terkunci</b><br>
+    Setelah ujian dimulai, peserta akan diarahkan langsung ke halaman ujian.
+    Jangan menutup atau berpindah dari halaman ujian.
+  </div>
+
+  <button id="startBtn">MULAI UJIAN</button>
+  <div id="status"></div>
+  <div class="lock">*Privasi Dilindungi*<div>
+</div>
+
+<iframe id="examFrame"
+  title="Halaman Ujian"
+  allow="fullscreen"
+  referrerpolicy="no-referrer"></iframe>
+
+<script>
+'use strict';
+
+/* ==============================
+   KONFIGURASI
+================================ */
+const SUPABASE_URL = "https://jbtbjberctryhawuywed.supabase.co";
+const SUPABASE_KEY = "sb_publishable_l6zvZNf9U5YOuYq8BpVsng_wmTmZnm5";
+const LOCKED_EXAM_URL = "https://wahyucame.my.id";
+
+/* Tidak ada input URL peserta.
+   Tidak ada kode peserta.
+   Tidak ada PIN. */
+
+const supabaseClient = window.supabase.createClient(
+  SUPABASE_URL,
+  SUPABASE_KEY
+);
+
+let sessionId = null;
+let studentName = "";
+let examStarted = false;
+let finished = false;
+let closeInProgress = false;
+
+const loginCard = document.getElementById("loginCard");
+const examFrame = document.getElementById("examFrame");
+const nameInput = document.getElementById("studentName");
+const startBtn = document.getElementById("startBtn");
+const statusEl = document.getElementById("status");
+
+function setStatus(msg){
+  statusEl.textContent = msg || "";
+}
+
+function uuid(){
+  if (crypto.randomUUID) return crypto.randomUUID();
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,c=>{
+    const r=Math.random()*16|0, v=c==="x"?r:(r&3|8);
+    return v.toString(16);
+  });
+}
+
+async function logEvent(eventType, details={}){
+  if(!sessionId) return;
+
+  try{
+    await supabaseClient.from("exam_events").insert({
+      session_id: sessionId,
+      event_type: eventType,
+      event_data: details
+    });
+  }catch(e){
+    console.warn("Event tidak tercatat:", e);
+  }
+}
+
+async function createSession(){
+  const result = await supabaseClient.from("exam_sessions").insert({
+    id: sessionId,
+    student_name: studentName,
+    exam_url: LOCKED_EXAM_URL,
+    status: "active",
+    started_at: new Date().toISOString()
+  }).select().single();
+
+  if(result.error) throw result.error;
+}
+
+async function updateFinished(){
+  if(!sessionId || finished) return;
+
+  finished = true;
+
+  try{
+    await supabaseClient
+      .from("exam_sessions")
+      .update({
+        status:"finished",
+        finished_at:new Date().toISOString()
+      })
+      .eq("id",sessionId);
+
+    await logEvent("exam_finished",{source:"exambro"});
+  }catch(e){
+    console.warn(e);
+  }
+}
+
+/* Fullscreen */
+async function requestFullscreen(){
+  try{
+    if(document.documentElement.requestFullscreen){
+      await document.documentElement.requestFullscreen();
+    }
+  }catch(e){
+    console.warn("Fullscreen ditolak browser:",e);
+  }
+}
+
+/* Deteksi tab / visibility */
+document.addEventListener("visibilitychange",()=>{
+  if(!examStarted || finished) return;
+
+  if(document.hidden){
+    logEvent("visibility_hidden",{
+      message:"Peserta meninggalkan tab/halaman"
+    });
+  }else{
+    logEvent("visibility_visible");
+  }
+});
+
+/* Deteksi window kehilangan fokus */
+window.addEventListener("blur",()=>{
+  if(!examStarted || finished) return;
+
+  logEvent("window_blur",{
+    message:"Window Exambro kehilangan fokus"
+  });
+});
+
+window.addEventListener("focus",()=>{
+  if(!examStarted || finished) return;
+  logEvent("window_focus");
+});
+
+/* Blokir klik kanan */
+document.addEventListener("contextmenu",e=>{
+  e.preventDefault();
+  if(examStarted) logEvent("blocked_contextmenu");
+});
+
+/* Blokir shortcut umum */
+document.addEventListener("keydown",e=>{
+  const key=e.key.toLowerCase();
+
+  const blocked =
+    e.key==="F12" ||
+    (e.ctrlKey && key==="u") ||
+    (e.ctrlKey && key==="s") ||
+    (e.ctrlKey && key==="p") ||
+    (e.ctrlKey && e.shiftKey && ["i","j","c"].includes(key)) ||
+    (e.metaKey && ["u","s","p"].includes(key));
+
+  if(blocked){
+    e.preventDefault();
+    e.stopPropagation();
+    if(examStarted) logEvent("blocked_shortcut",{key:e.key});
+    return false;
+  }
+});
+
+/* Peringatan reload / close */
+window.addEventListener("beforeunload",e=>{
+  if(examStarted && !finished){
+    e.preventDefault();
+    e.returnValue="";
+    return "";
+  }
+});
+
+/* Saat halaman benar-benar ditinggalkan, kirim event secepat mungkin */
+window.addEventListener("pagehide",()=>{
+  if(examStarted && !finished && sessionId){
+    logEvent("page_closed",{
+      message:"Halaman Exambro ditutup/ditinggalkan"
+    });
+  }
+});
+
+/* Mulai ujian */
+startBtn.addEventListener("click", async()=>{
+  studentName=nameInput.value.trim();
+
+  if(!studentName){
+    setStatus("Nama peserta wajib diisi.");
+    nameInput.focus();
+    return;
+  }
+
+  startBtn.disabled=true;
+  setStatus("Menyiapkan sesi ujian...");
+
+  sessionId=uuid();
+
+  try{
+    await createSession();
+
+    examStarted=true;
+
+    await logEvent("exam_started",{
+      student_name:studentName,
+      exam_url:LOCKED_EXAM_URL
+    });
+
+    loginCard.style.display="none";
+    examFrame.style.display="block";
+
+    /* URL hanya berasal dari konstanta sistem */
+    examFrame.src=LOCKED_EXAM_URL;
+
+    await requestFullscreen();
+
+  }catch(error){
+    console.error(error);
+    examStarted=false;
+    sessionId=null;
+    startBtn.disabled=false;
+    setStatus("Gagal membuat sesi ujian. Periksa koneksi Supabase.");
+  }
+});
+
+/*
+  Tombol selesai:
+  Karena halaman ujian berada di iframe, tombol selesai dapat
+  ditambahkan di halaman ujian utama jika dibutuhkan.
+  Pesan postMessage "EXAMBRO_FINISH" dari wahyucame.my.id
+  akan mengubah status sesi menjadi finished.
+*/
+window.addEventListener("message",async event=>{
+  if(event.origin !== new URL(LOCKED_EXAM_URL).origin) return;
+
+  if(event.data && event.data.type==="EXAMBRO_FINISH"){
+    await updateFinished();
+  }
+});
+
+/*
+  Fallback: jika halaman ujian mengirim string sederhana.
+*/
+window.addEventListener("message",async event=>{
+  if(event.origin !== new URL(LOCKED_EXAM_URL).origin) return;
+
+  if(event.data==="EXAMBRO_FINISH"){
+    await updateFinished();
+  }
+});
+
+/*
+  Pengaman agar iframe hanya tetap menggunakan URL yang ditentukan.
+*/
+setInterval(()=>{
+  if(examStarted && examFrame.src !== LOCKED_EXAM_URL){
+    examFrame.src=LOCKED_EXAM_URL;
+    logEvent("exam_url_reset");
+  }
+},1000);
+</script>
+</body>
+</html>
